@@ -94,12 +94,8 @@ export async function classifyAndSave(
     if (existing) return { skipped: true, mailId: existing.id };
   }
 
-  // AI分類
-  const classification = await classifyMail(
-    email.subject,
-    email.bodyText,
-    email.sender
-  );
+  // ルールベース分類（ローカル完結）
+  const classification = await classifyMail(email.subject, email.bodyText);
 
   // メール保存（重複時はスキップ）
   const { data: mail, error } = await supabaseAdmin

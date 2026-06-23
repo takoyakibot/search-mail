@@ -1,5 +1,3 @@
-import Anthropic from "@anthropic-ai/sdk";
-
 export type ClassifyResult = {
   category: string;
   priority: string;
@@ -10,8 +8,16 @@ export type ClassifyResult = {
 };
 
 // ========================================
-// ルールベース分類（コストゼロ）
+// ルールベース分類（ローカル完結・コストゼロ・外部送信なし）
 // ========================================
+//
+// メールの内容（件名・本文）には社内情報や個人情報が含まれうるため、
+// 外部AIには送らず、すべてローカルのキーワード判定で分類する。
+//
+// カテゴリは「どのキーワードが何件ヒットしたか」で判定する。
+// 「要員紹介：…JAVA案件経験あり」「案件紹介：…要員募集」のように
+// 複数カテゴリの語が混在する場合は、ヒット数の多いカテゴリを採用し、
+// 同数のときは categoryRules の並び順（先勝ち）で決める。
 
 const categoryRules: { keywords: string[]; category: string }[] = [
   { keywords: ["スキルシート", "経歴書", "要員", "技術者", "エンジニア", "人材", "アサイン", "稼働", "参画"], category: "人材関連" },
@@ -24,15 +30,18 @@ const urgencyKeywords = ["至急", "緊急", "急ぎ", "ASAP", "本日中", "今
 const actionKeywords = ["ご確認ください", "ご対応", "ご返信", "お願い", "依頼", "要回答"];
 
 function classifyByRule(subject: string, body: string): ClassifyResult {
-  const text = `${subject} ${body}`.toLowerCase();
   const originalText = `${subject} ${body}`;
+  const text = originalText.toLowerCase();
 
-  // カテゴリ判定
+  // カテゴリ判定: 各カテゴリのキーワードヒット数を数え、最多のカテゴリを採用。
+  // 同数なら配列の先頭（優先度の高い）カテゴリが勝つ（strict > のため）。
   let category = "その他";
+  let bestCount = 0;
   for (const rule of categoryRules) {
-    if (rule.keywords.some((kw) => originalText.includes(kw))) {
+    const count = rule.keywords.filter((kw) => originalText.includes(kw)).length;
+    if (count > bestCount) {
+      bestCount = count;
       category = rule.category;
-      break;
     }
   }
 
@@ -68,83 +77,14 @@ function classifyByRule(subject: string, body: string): ClassifyResult {
 }
 
 // ========================================
-// AI分類（Claude API）
+// エントリポイント
 // ========================================
-
-const systemPrompt = `あなたはSES企業のメール分類AIです。
-受信したメールを分析し、以下のJSON形式で返してください。
-JSON以外は絶対に出力しないでください。
-
-{
-  "category": "人材関連" | "案件・プロジェクト" | "アンケート・調査" | "営業・受注" | "その他",
-  "priority": "高" | "中" | "低",
-  "summary": "メール内容の1行要約（50文字以内）",
-  "related_people": ["人名1", "人名2"],
-  "action_required": true | false,
-  "tags": ["タグ1", "タグ2"]
-}
-
-優先度の判定基準：
-- 高：期限が3日以内、緊急、重要顧客からの連絡
-- 中：1週間以内の対応が必要
-- 低：情報共有、FYI、定期連絡`;
-
-const fallbackResult: ClassifyResult = {
-  category: "その他",
-  priority: "低",
-  summary: "分類に失敗しました",
-  related_people: [],
-  action_required: false,
-  tags: [],
-};
-
-async function classifyByAI(
-  subject: string,
-  body: string,
-  sender: string
-): Promise<ClassifyResult> {
-  const anthropic = new Anthropic({
-    apiKey: process.env.ANTHROPIC_API_KEY!,
-  });
-
-  const truncatedBody = body.slice(0, 500);
-
-  const userMessage = `件名: ${subject}
-送信者: ${sender}
-本文:
-${truncatedBody}`;
-
-  try {
-    const response = await anthropic.messages.create({
-      model: "claude-sonnet-4-20250514",
-      max_tokens: 512,
-      system: systemPrompt,
-      messages: [{ role: "user", content: userMessage }],
-    });
-
-    const text =
-      response.content[0].type === "text" ? response.content[0].text : "";
-    return JSON.parse(text) as ClassifyResult;
-  } catch (error) {
-    console.error("Claude API classification failed:", error);
-    return fallbackResult;
-  }
-}
-
-// ========================================
-// エントリポイント（環境変数で切り替え）
-// ========================================
+//
+// 呼び出し側の互換性のため async シグネチャは維持する（内部処理は同期）。
 
 export async function classifyMail(
   subject: string,
-  body: string,
-  sender: string
+  body: string
 ): Promise<ClassifyResult> {
-  const mode = process.env.CLASSIFY_MODE || "ai";
-
-  if (mode === "rule") {
-    return classifyByRule(subject, body);
-  }
-
-  return classifyByAI(subject, body, sender);
+  return classifyByRule(subject, body);
 }

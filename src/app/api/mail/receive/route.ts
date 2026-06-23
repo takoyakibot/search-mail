@@ -71,8 +71,8 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // Claude API で分類
-    const classification = await classifyMail(subject, bodyText, from);
+    // ルールベース分類（ローカル完結）
+    const classification = await classifyMail(subject, bodyText);
 
     // Supabase に保存
     const { error: insertError } = await supabaseAdmin.from("mails").insert({

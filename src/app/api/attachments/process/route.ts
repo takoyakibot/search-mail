@@ -74,7 +74,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ message: "No text extracted" }, { status: 200 });
     }
 
-    // Claude API でスキルシート分類
+    // ローカル抽出でスキルシート解析（外部送信なし）
     const result = await classifySkillsheet(text, attachment.file_name || "unknown");
 
     // DB更新
