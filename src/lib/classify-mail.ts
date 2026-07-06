@@ -13,30 +13,60 @@ export type ClassifyResult = {
 // ルールベース分類（コストゼロ）
 // ========================================
 
+// カテゴリ判定はスコアリング方式:
+// 件名ヒット2点・本文（先頭3000文字）ヒット1点で加点し、最高得点のカテゴリを採用。
+// 同点は配列定義順を優先。0点は「その他」。
 const categoryRules: { keywords: string[]; category: string }[] = [
-  { keywords: ["スキルシート", "経歴書", "要員", "技術者", "エンジニア", "人材", "アサイン", "稼働", "参画"], category: "人材関連" },
-  { keywords: ["案件", "プロジェクト", "PJ", "開発", "構築", "運用", "保守", "要件定義"], category: "案件・プロジェクト" },
-  { keywords: ["アンケート", "調査", "回答", "ヒアリング", "フィードバック"], category: "アンケート・調査" },
-  { keywords: ["見積", "契約", "受注", "発注", "請求", "納品", "商談", "提案"], category: "営業・受注" },
+  {
+    category: "人材関連",
+    keywords: [
+      "スキルシート", "経歴書", "職務経歴", "技術経歴", "要員", "要員情報",
+      "人材", "人財", "技術者", "エンジニア", "営業支援", "弊社社員", "弊社要員",
+      "BP", "パートナー", "単価", "稼働可能", "即日稼働", "アサイン", "稼働", "参画",
+    ],
+  },
+  {
+    category: "案件・プロジェクト",
+    keywords: [
+      "案件", "案件情報", "案件のご紹介", "募集", "急募", "商流", "常駐",
+      "リモート可", "フルリモート", "面談", "精算幅", "プロジェクト", "PJ",
+      "開発", "構築", "運用", "保守", "要件定義",
+    ],
+  },
+  {
+    category: "アンケート・調査",
+    keywords: ["アンケート", "調査", "回答", "ヒアリング", "フィードバック"],
+  },
+  {
+    category: "営業・受注",
+    keywords: ["見積", "契約", "受注", "発注", "請求", "納品", "商談", "提案"],
+  },
 ];
+
+const BODY_SCORE_LIMIT = 3000;
 
 const urgencyKeywords = ["至急", "緊急", "急ぎ", "ASAP", "本日中", "今日中", "明日まで"];
 const actionKeywords = ["ご確認ください", "ご対応", "ご返信", "お願い", "依頼", "要回答"];
 
-function classifyByRule(subject: string, body: string): ClassifyResult {
-  const text = `${subject} ${body}`.toLowerCase();
-  const originalText = `${subject} ${body}`;
+export function classifyByRule(subject: string, body: string): ClassifyResult {
+  const bodyHead = body.slice(0, BODY_SCORE_LIMIT);
 
-  // カテゴリ判定
   let category = "その他";
+  let bestScore = 0;
   for (const rule of categoryRules) {
-    if (rule.keywords.some((kw) => originalText.includes(kw))) {
+    let score = 0;
+    for (const kw of rule.keywords) {
+      if (subject.includes(kw)) score += 2;
+      if (bodyHead.includes(kw)) score += 1;
+    }
+    if (score > bestScore) {
+      bestScore = score;
       category = rule.category;
-      break;
     }
   }
 
-  // 優先度判定
+  const originalText = `${subject} ${bodyHead}`;
+
   let priority = "低";
   if (urgencyKeywords.some((kw) => originalText.includes(kw))) {
     priority = "高";
@@ -44,17 +74,14 @@ function classifyByRule(subject: string, body: string): ClassifyResult {
     priority = "中";
   }
 
-  // 要対応判定
   const actionRequired = actionKeywords.some((kw) => originalText.includes(kw));
 
-  // 簡易要約（件名をそのまま使う）
   const summary = subject.slice(0, 50) || "(件名なし)";
 
-  // 簡易タグ
   const tags: string[] = [];
-  if (text.includes("スキルシート") || text.includes("経歴書")) tags.push("スキルシート");
-  if (text.includes("見積")) tags.push("見積");
-  if (text.includes("契約")) tags.push("契約");
+  if (originalText.includes("スキルシート") || originalText.includes("経歴書")) tags.push("スキルシート");
+  if (originalText.includes("見積")) tags.push("見積");
+  if (originalText.includes("契約")) tags.push("契約");
   if (urgencyKeywords.some((kw) => originalText.includes(kw))) tags.push("急ぎ");
 
   return {
@@ -140,11 +167,11 @@ export async function classifyMail(
   body: string,
   sender: string
 ): Promise<ClassifyResult> {
-  const mode = process.env.CLASSIFY_MODE || "ai";
+  const mode = process.env.CLASSIFY_MODE || "rule";
 
-  if (mode === "rule") {
-    return classifyByRule(subject, body);
+  if (mode === "ai") {
+    return classifyByAI(subject, body, sender);
   }
 
-  return classifyByAI(subject, body, sender);
+  return classifyByRule(subject, body);
 }
