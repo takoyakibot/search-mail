@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase/server";
 import { extractTextFromFile } from "@/lib/attachments/extract-text";
 import { classifySkillsheet } from "@/lib/attachments/classify-skillsheet";
+import { classifySkillsheetByRule } from "@/lib/attachments/classify-skillsheet-rule";
 
 export async function POST(request: NextRequest) {
   // 内部呼び出し用の簡易認証（Webhook からの非同期呼び出し）
@@ -74,8 +75,11 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ message: "No text extracted" }, { status: 200 });
     }
 
-    // Claude API でスキルシート分類
-    const result = await classifySkillsheet(text, attachment.file_name || "unknown");
+    // スキルシート判別（デフォルトはルールベース。CLASSIFY_MODE=ai のときのみ Claude API）
+    const result =
+      process.env.CLASSIFY_MODE === "ai"
+        ? await classifySkillsheet(text, attachment.file_name || "unknown")
+        : classifySkillsheetByRule(text, attachment.file_name || "unknown");
 
     // DB更新
     await supabaseAdmin
