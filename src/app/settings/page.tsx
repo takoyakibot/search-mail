@@ -108,8 +108,13 @@ export default function SettingsPage() {
   };
 
   const handleDeleteCompany = async (id: string) => {
+    setCompanyError("");
     const res = await fetch(`/api/settings/companies?id=${id}`, { method: "DELETE" });
-    if (res.ok) setCompanies((prev) => prev.filter((c) => c.id !== id));
+    if (res.ok) {
+      setCompanies((prev) => prev.filter((c) => c.id !== id));
+    } else {
+      setCompanyError("削除に失敗しました");
+    }
   };
 
   const handleReclassify = async () => {
@@ -136,6 +141,8 @@ export default function SettingsPage() {
         offset = data.nextOffset;
       }
       setReclassifyProgress(`完了（${done}件）`);
+    } catch {
+      setReclassifyProgress("再適用に失敗しました");
     } finally {
       setReclassifying(false);
     }
