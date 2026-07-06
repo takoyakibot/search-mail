@@ -36,7 +36,7 @@ export async function POST(request: NextRequest) {
   // created_at 昇順は再分類で変化しないため offset ページングが安定する
   const { data: mails, count, error } = await supabaseAdmin
     .from("mails")
-    .select("id, subject, body_text, sender, tags", { count: "exact" })
+    .select("id, subject, body_text, sender", { count: "exact" })
     .eq("tenant_id", tenantId)
     .order("created_at", { ascending: true })
     .range(offset, offset + BATCH_SIZE - 1);
@@ -45,18 +45,30 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Failed to fetch mails" }, { status: 500 });
   }
 
-  const { data: companyMappings } = await supabaseAdmin
+  const { data: companyMappings, error: companyError } = await supabaseAdmin
     .from("sender_companies")
     .select("domain, company_name")
     .eq("tenant_id", tenantId);
 
+  if (companyError) {
+    console.error("Failed to fetch sender_companies:", companyError);
+    return NextResponse.json({ error: "Failed to fetch sender_companies" }, { status: 500 });
+  }
+
   const mailIds = (mails || []).map((m: { id: string }) => m.id);
-  const { data: attachments } = mailIds.length
+  const attachmentsResult = mailIds.length
     ? await supabaseAdmin
         .from("attachments")
         .select("id, mail_id, file_name, extracted_text")
         .in("mail_id", mailIds)
-    : { data: [] };
+    : { data: [], error: null };
+
+  if (attachmentsResult.error) {
+    console.error("Failed to fetch attachments:", attachmentsResult.error);
+    return NextResponse.json({ error: "Failed to fetch attachments" }, { status: 500 });
+  }
+
+  const { data: attachments } = attachmentsResult;
 
   type Att = { id: string; mail_id: string; file_name: string | null; extracted_text: string | null };
   const attsByMail = new Map<string, Att[]>();
@@ -83,7 +95,7 @@ export async function POST(request: NextRequest) {
       if (!att.extracted_text) continue;
       const result = classifySkillsheetByRule(att.extracted_text, att.file_name || "unknown");
       if (result.is_skillsheet) hasSkillsheet = true;
-      await supabaseAdmin
+      const { error: attError } = await supabaseAdmin
         .from("attachments")
         .update({
           structured_data: result as unknown as Record<string, unknown>,
@@ -92,6 +104,9 @@ export async function POST(request: NextRequest) {
           available_from: result.available_from,
         })
         .eq("id", att.id);
+      if (attError) {
+        throw new Error(`Failed to update attachments ${att.id}: ${attError.message}`);
+      }
     }
 
     const tags = [...classification.tags];
@@ -99,7 +114,7 @@ export async function POST(request: NextRequest) {
     if (hasSkillsheet && !tags.includes("スキルシート")) tags.push("スキルシート");
 
     // status はユーザー操作の結果なので更新しない
-    await supabaseAdmin
+    const { error: mailError } = await supabaseAdmin
       .from("mails")
       .update({
         category: classification.category,
@@ -111,6 +126,10 @@ export async function POST(request: NextRequest) {
         company_name: companyName,
       })
       .eq("id", mail.id);
+
+    if (mailError) {
+      throw new Error(`Failed to update mails ${mail.id}: ${mailError.message}`);
+    }
 
     processed++;
   };
