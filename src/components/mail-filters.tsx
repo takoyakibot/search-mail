@@ -6,12 +6,15 @@ type MailFiltersProps = {
   priority: string;
   status: string;
   scope: string;
+  company: string;
+  companies: string[];
   total: number | null;
   onQueryChange: (v: string) => void;
   onCategoryChange: (v: string) => void;
   onPriorityChange: (v: string) => void;
   onStatusChange: (v: string) => void;
   onScopeChange: (v: string) => void;
+  onCompanyChange: (v: string) => void;
   onClear: () => void;
 };
 
@@ -31,15 +34,18 @@ export function MailFilters({
   priority,
   status,
   scope,
+  company,
+  companies,
   onQueryChange,
   onCategoryChange,
   onPriorityChange,
   onStatusChange,
   onScopeChange,
+  onCompanyChange,
   onClear,
   total,
 }: MailFiltersProps) {
-  const hasFilters = query || category || priority || status || scope !== "all";
+  const hasFilters = query || category || priority || status || scope !== "all" || company;
   return (
     <div className="space-y-4 rounded-lg border border-gray-200 bg-white p-4">
       <div className="space-y-1">
@@ -106,6 +112,21 @@ export function MailFilters({
             ))}
           </select>
         </div>
+        {companies.length > 0 && (
+          <div>
+            <label className="mb-1 block text-xs font-medium text-gray-600">会社</label>
+            <select
+              value={company}
+              onChange={(e) => onCompanyChange(e.target.value)}
+              className="rounded-md border border-gray-300 px-2 py-1.5 text-sm"
+            >
+              <option value="">すべて</option>
+              {companies.map((c) => (
+                <option key={c} value={c}>{c}</option>
+              ))}
+            </select>
+          </div>
+        )}
         {hasFilters && (
           <button
             onClick={onClear}

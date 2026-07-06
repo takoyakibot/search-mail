@@ -80,6 +80,9 @@ export default function MailDetailPage() {
             <p><span className="font-medium">送信者:</span> {mail.sender_name || mail.sender}</p>
             <p><span className="font-medium">送信元アドレス:</span> {mail.sender}</p>
             <p><span className="font-medium">受信日時:</span> {mail.received_at ? new Date(mail.received_at).toLocaleString("ja-JP") : "-"}</p>
+            {mail.company_name && (
+              <p><span className="font-medium">会社名:</span> {mail.company_name}</p>
+            )}
           </div>
 
           {mail.body_summary && (
@@ -108,6 +111,26 @@ export default function MailDetailPage() {
                   <span key={tag} className="rounded bg-indigo-50 px-2 py-0.5 text-xs text-indigo-700">{tag}</span>
                 ))}
               </div>
+            </div>
+          )}
+
+          {mail.shared_urls && mail.shared_urls.length > 0 && (
+            <div className="mb-4">
+              <p className="mb-1 text-xs font-medium text-gray-500">共有リンク</p>
+              <ul className="space-y-1">
+                {mail.shared_urls.map((url) => (
+                  <li key={url}>
+                    <a
+                      href={url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="break-all text-xs text-blue-600 hover:underline"
+                    >
+                      {url}
+                    </a>
+                  </li>
+                ))}
+              </ul>
             </div>
           )}
 
