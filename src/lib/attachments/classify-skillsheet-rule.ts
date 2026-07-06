@@ -13,7 +13,7 @@ const FILENAME_PATTERNS = [
 
 const TEXT_MARKERS = [
   "氏名", "フリガナ", "ふりがな", "イニシャル", "年齢", "性別",
-  "最寄駅", "最寄り駅", "稼働", "参画", "経験年数", "保有資格", "資格",
+  "最寄駅", "最寄り駅", "稼働", "参画", "経験年数", "資格",
   "自己PR", "得意分野", "対応可能工程", "単価", "並行", "実務経験",
 ];
 
@@ -36,16 +36,48 @@ export function extractSkills(text: string): string[] {
       found.push(kw);
     }
   }
-  return found;
+  return suppressSubstringMatches(found, lower);
+}
+
+function countOccurrences(haystack: string, needle: string): number {
+  if (!needle) return 0;
+  let count = 0;
+  let idx = 0;
+  for (;;) {
+    const at = haystack.indexOf(needle, idx);
+    if (at === -1) break;
+    count++;
+    idx = at + needle.length;
+  }
+  return count;
+}
+
+// "MySQLの経験" → ['SQL','MySQL'] のような、より長いマッチに完全に内包される
+// 短いマッチを除外する。出現回数が一致する場合のみ「内包されている」とみなすため、
+// "JavaとJavaScript" のように両方が独立に出現するケースは両方残る。
+function suppressSubstringMatches(found: string[], lower: string): string[] {
+  return found.filter((k) => {
+    const kLower = k.toLowerCase();
+    const kCount = countOccurrences(lower, kLower);
+    const isSubsumedByLonger = found.some((l) => {
+      if (l === k) return false;
+      const lLower = l.toLowerCase();
+      if (!lLower.includes(kLower)) return false;
+      return countOccurrences(lower, lLower) === kCount;
+    });
+    return !isSubsumedByLonger;
+  });
 }
 
 function extractPersonName(head: string): string | null {
-  const m = head.match(/氏\s*名[:：]?\s*([^\s\n:：（(]{1,20})/);
+  const m = head.match(/氏\s*名[\s:：]+([^\s\n:：（(]{1,20})/);
   return m ? m[1] : null;
 }
 
 function toIsoDate(d: Date): string {
-  return d.toISOString().slice(0, 10);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(
+    d.getDate()
+  ).padStart(2, "0")}`;
 }
 
 export function extractAvailableFrom(head: string, reference: Date): string | null {

@@ -46,6 +46,18 @@ describe("classifySkillsheetByRule", () => {
     const r = classifySkillsheetByRule(text, "経歴書.xlsx", new Date("2026-07-06"));
     expect(r.available_from).toBe("2026-07-06");
   });
+
+  it("「氏名欄に記入してください」のような文言を人名として誤抽出しない", () => {
+    const text = "氏名欄に記入してください\n最寄駅：新宿\n経験年数：5年\n稼働：即日可能";
+    const r = classifySkillsheetByRule(text, "経歴書.xlsx");
+    expect(r.person_name).toBeNull();
+  });
+
+  it("「氏名等の個人情報」のような文言を人名として誤抽出しない", () => {
+    const text = "氏名等の個人情報を含む\n最寄駅：新宿\n経験年数：5年\n稼働：即日可能";
+    const r = classifySkillsheetByRule(text, "経歴書.xlsx");
+    expect(r.person_name).toBeNull();
+  });
 });
 
 describe("extractSkills", () => {
@@ -64,5 +76,16 @@ describe("extractSkills", () => {
     const skills = extractSkills("C++とC#の経験あり");
     expect(skills).toContain("C++");
     expect(skills).toContain("C#");
+  });
+
+  it("より長いキーワードに完全に内包される短いキーワードは除外する", () => {
+    expect(extractSkills("MySQLの経験があります")).not.toContain("SQL");
+    expect(extractSkills("Spring Bootでの開発")).not.toContain("Spring");
+  });
+
+  it("独立に出現していれば短いキーワードも長いキーワードも両方残る", () => {
+    const skills = extractSkills("JavaとJavaScriptの経験");
+    expect(skills).toContain("Java");
+    expect(skills).toContain("JavaScript");
   });
 });
