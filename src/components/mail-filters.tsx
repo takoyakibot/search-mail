@@ -5,41 +5,66 @@ type MailFiltersProps = {
   category: string;
   priority: string;
   status: string;
+  scope: string;
   total: number | null;
   onQueryChange: (v: string) => void;
   onCategoryChange: (v: string) => void;
   onPriorityChange: (v: string) => void;
   onStatusChange: (v: string) => void;
+  onScopeChange: (v: string) => void;
   onClear: () => void;
 };
 
 const categories = ["人材関連", "案件・プロジェクト", "アンケート・調査", "営業・受注", "その他"];
 const priorities = ["高", "中", "低"];
 const statuses = ["未処理", "処理中", "完了"];
+const scopes = [
+  { value: "all", label: "すべて（件名・本文・送信者・添付）" },
+  { value: "subject", label: "件名のみ" },
+  { value: "subject_body", label: "件名＋本文" },
+  { value: "sender", label: "送信者" },
+];
 
 export function MailFilters({
   query,
   category,
   priority,
   status,
+  scope,
   onQueryChange,
   onCategoryChange,
   onPriorityChange,
   onStatusChange,
+  onScopeChange,
   onClear,
   total,
 }: MailFiltersProps) {
-  const hasFilters = query || category || priority || status;
+  const hasFilters = query || category || priority || status || scope !== "all";
   return (
     <div className="space-y-4 rounded-lg border border-gray-200 bg-white p-4">
-      <div>
-        <input
-          type="text"
-          placeholder="キーワード検索（件名・本文・送信者・関連人物）"
-          value={query}
-          onChange={(e) => onQueryChange(e.target.value)}
-          className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
-        />
+      <div className="space-y-1">
+        <div className="flex gap-2">
+          <input
+            type="text"
+            placeholder='キーワード検索（スペース区切りでAND、-語 で除外、"..." で句検索）'
+            value={query}
+            onChange={(e) => onQueryChange(e.target.value)}
+            className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+          />
+          <select
+            value={scope}
+            onChange={(e) => onScopeChange(e.target.value)}
+            className="shrink-0 rounded-md border border-gray-300 px-2 py-1.5 text-sm"
+            aria-label="検索範囲"
+          >
+            {scopes.map((s) => (
+              <option key={s.value} value={s.value}>{s.label}</option>
+            ))}
+          </select>
+        </div>
+        <p className="text-xs text-gray-400">
+          例: <code>Java 大阪 -メルマガ</code> … Java と大阪を含み、メルマガを含まない
+        </p>
       </div>
       <div className="flex flex-wrap items-end gap-4">
         <div>
