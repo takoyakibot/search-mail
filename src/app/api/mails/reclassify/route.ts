@@ -39,6 +39,7 @@ export async function POST(request: NextRequest) {
     .select("id, subject, body_text, sender", { count: "exact" })
     .eq("tenant_id", tenantId)
     .order("created_at", { ascending: true })
+    .order("id", { ascending: true })
     .range(offset, offset + BATCH_SIZE - 1);
 
   if (error) {
@@ -119,7 +120,6 @@ export async function POST(request: NextRequest) {
       .update({
         category: classification.category,
         priority: classification.priority,
-        body_summary: classification.summary,
         action_required: classification.action_required,
         tags,
         shared_urls: sharedUrls.length > 0 ? sharedUrls : null,

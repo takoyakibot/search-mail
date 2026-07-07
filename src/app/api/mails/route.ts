@@ -36,8 +36,8 @@ export async function GET(request: NextRequest) {
   const company = searchParams.get("company") || "";
   const from = searchParams.get("from") || "";
   const to = searchParams.get("to") || "";
-  const page = parseInt(searchParams.get("page") || "1", 10);
-  const limit = parseInt(searchParams.get("limit") || "50", 10);
+  const page = Math.max(parseInt(searchParams.get("page") || "1", 10) || 1, 1);
+  const limit = Math.min(Math.max(parseInt(searchParams.get("limit") || "50", 10) || 50, 1), 200);
 
   const { include, exclude } = parseSearchQuery(q);
 
