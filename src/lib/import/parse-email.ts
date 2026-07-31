@@ -4,6 +4,10 @@ import { classifyMail } from "@/lib/classify-mail";
 import { getAppUrl } from "@/lib/app-url";
 import { extractTextFromFile } from "@/lib/attachments/extract-text";
 import { isNewsletter, isExcludedSender } from "@/lib/import/newsletter-filter";
+import { classifySkillsheetByRule } from "@/lib/attachments/classify-skillsheet-rule";
+import { extractSharedUrls } from "@/lib/import/extract-shared-urls";
+import { lookupCompanyName } from "@/lib/import/company-match";
+import type { SkillsheetResult } from "@/lib/attachments/classify-skillsheet";
 
 export type ParsedEmailData = {
   messageId: string | null;
@@ -94,12 +98,81 @@ export async function classifyAndSave(
     if (existing) return { skipped: true, mailId: existing.id };
   }
 
-  // AI分類
   const classification = await classifyMail(
     email.subject,
     email.bodyText,
     email.sender
   );
+
+  // 添付のテキスト抽出とスキルシート判別を先に行い、結果をメールのタグに反映する
+  const processedAttachments: {
+    fileName: string;
+    contentType: string;
+    content: Buffer;
+    fileType: string;
+    extractedText: string;
+    status: string;
+    skillsheet: SkillsheetResult | null;
+  }[] = [];
+
+  for (const att of email.attachments) {
+    const fileExt = att.fileName.split(".").pop()?.toLowerCase();
+    const fileType =
+      fileExt === "xlsx" || fileExt === "xls"
+        ? "excel"
+        : fileExt === "pdf"
+          ? "pdf"
+          : fileExt === "docx" || fileExt === "doc"
+            ? "word"
+            : "other";
+
+    let extractedText = "";
+    let attachmentStatus = "pending";
+    let skillsheet: SkillsheetResult | null = null;
+    try {
+      const { text, isPasswordProtected } = await extractTextFromFile(att.content, att.fileName);
+      if (isPasswordProtected) {
+        attachmentStatus = "skipped";
+      } else if (text) {
+        extractedText = text.slice(0, 10000);
+        attachmentStatus = "processed";
+      }
+    } catch (err) {
+      console.error("Failed to extract text from attachment:", err);
+    }
+
+    if (attachmentStatus === "processed") {
+      skillsheet = classifySkillsheetByRule(extractedText, att.fileName);
+    }
+
+    processedAttachments.push({
+      fileName: att.fileName,
+      contentType: att.contentType,
+      content: att.content,
+      fileType,
+      extractedText,
+      status: attachmentStatus,
+      skillsheet,
+    });
+  }
+
+  // 外部共有URL・会社名・追加タグ
+  const sharedUrls = extractSharedUrls(email.bodyText);
+
+  const { data: companyMappings } = await supabaseAdmin
+    .from("sender_companies")
+    .select("domain, company_name")
+    .eq("tenant_id", tenantId);
+  const companyName = lookupCompanyName(email.sender, companyMappings || []);
+
+  const tags = [...classification.tags];
+  if (sharedUrls.length > 0 && !tags.includes("外部共有リンク")) tags.push("外部共有リンク");
+  if (
+    processedAttachments.some((a) => a.skillsheet?.is_skillsheet) &&
+    !tags.includes("スキルシート")
+  ) {
+    tags.push("スキルシート");
+  }
 
   // メール保存（重複時はスキップ）
   const { data: mail, error } = await supabaseAdmin
@@ -118,7 +191,9 @@ export async function classifyAndSave(
         priority: classification.priority,
         related_people: classification.related_people,
         action_required: classification.action_required,
-        tags: classification.tags,
+        tags,
+        shared_urls: sharedUrls.length > 0 ? sharedUrls : null,
+        company_name: companyName,
         ai_raw_response: classification as unknown as Record<string, unknown>,
       },
       { onConflict: "message_id", ignoreDuplicates: true }
@@ -128,7 +203,6 @@ export async function classifyAndSave(
 
   // upsert + ignoreDuplicates の場合、重複時は data が null になる
   if (!mail) {
-    // 重複で挿入されなかった → 既存レコードを取得
     const { data: existing } = await supabaseAdmin
       .from("mails")
       .select("id")
@@ -141,49 +215,26 @@ export async function classifyAndSave(
   }
 
   // 添付ファイル保存
-  for (const att of email.attachments) {
+  for (const att of processedAttachments) {
     const storagePath = `${tenantId}/${Date.now()}_${att.fileName}`;
 
     await supabaseAdmin.storage
       .from("attachments")
       .upload(storagePath, att.content, { contentType: att.contentType });
 
-    const fileExt = att.fileName.split(".").pop()?.toLowerCase();
-    const fileType =
-      fileExt === "xlsx" || fileExt === "xls"
-        ? "excel"
-        : fileExt === "pdf"
-          ? "pdf"
-          : fileExt === "docx" || fileExt === "doc"
-            ? "word"
-            : "other";
-
-    // テキスト抽出（AI無し）
-    let extractedText = "";
-    let attachmentStatus = "pending";
-    try {
-      const { text, isPasswordProtected } = await extractTextFromFile(att.content, att.fileName);
-      if (isPasswordProtected) {
-        attachmentStatus = "skipped";
-      } else if (text) {
-        extractedText = text.slice(0, 10000);
-        attachmentStatus = "processed";
-      }
-    } catch (err) {
-      console.error("Failed to extract text from attachment:", err);
-    }
-
-    await supabaseAdmin
-      .from("attachments")
-      .insert({
-        mail_id: mail.id,
-        tenant_id: tenantId,
-        file_name: att.fileName,
-        file_type: fileType,
-        storage_path: storagePath,
-        extracted_text: extractedText,
-        status: attachmentStatus,
-      });
+    await supabaseAdmin.from("attachments").insert({
+      mail_id: mail.id,
+      tenant_id: tenantId,
+      file_name: att.fileName,
+      file_type: att.fileType,
+      storage_path: storagePath,
+      extracted_text: att.extractedText,
+      structured_data: att.skillsheet as unknown as Record<string, unknown> | null,
+      person_name: att.skillsheet?.person_name ?? null,
+      skills: att.skillsheet?.skills?.length ? att.skillsheet.skills : null,
+      available_from: att.skillsheet?.available_from ?? null,
+      status: att.status,
+    });
   }
 
   return { skipped: false, mailId: mail.id };

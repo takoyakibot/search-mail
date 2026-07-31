@@ -22,6 +22,9 @@ export default function DashboardPage() {
   const [category, setCategory] = useState("");
   const [priority, setPriority] = useState("");
   const [status, setStatus] = useState("");
+  const [scope, setScope] = useState("all");
+  const [company, setCompany] = useState("");
+  const [companies, setCompanies] = useState<string[]>([]);
   const [filtersLoaded, setFiltersLoaded] = useState(false);
 
   // localStorage から復元
@@ -30,7 +33,21 @@ export default function DashboardPage() {
     setCategory(localStorage.getItem("mail_cat") || "");
     setPriority(localStorage.getItem("mail_pri") || "");
     setStatus(localStorage.getItem("mail_st") || "");
+    setScope(localStorage.getItem("mail_scope") || "all");
+    setCompany(localStorage.getItem("mail_co") || "");
     setFiltersLoaded(true);
+  }, []);
+
+  // 会社一覧の取得（マウント時1回）
+  useEffect(() => {
+    fetch("/api/settings/companies")
+      .then((res) => (res.ok ? res.json() : { companies: [] }))
+      .then((data) =>
+        setCompanies(
+          [...new Set((data.companies || []).map((c: { company_name: string }) => c.company_name))] as string[]
+        )
+      )
+      .catch(console.error);
   }, []);
 
   // localStorage に保存
@@ -40,7 +57,9 @@ export default function DashboardPage() {
     localStorage.setItem("mail_cat", category);
     localStorage.setItem("mail_pri", priority);
     localStorage.setItem("mail_st", status);
-  }, [filtersLoaded, query, category, priority, status]);
+    localStorage.setItem("mail_scope", scope);
+    localStorage.setItem("mail_co", company);
+  }, [filtersLoaded, query, category, priority, status, scope, company]);
 
   const [debouncedQuery, setDebouncedQuery] = useState("");
   useEffect(() => {
@@ -51,7 +70,7 @@ export default function DashboardPage() {
   useEffect(() => {
     if (!filtersLoaded) return;
     setPage(1);
-  }, [debouncedQuery, category, priority, status, filtersLoaded]);
+  }, [debouncedQuery, category, priority, status, scope, company, filtersLoaded]);
 
   const fetchMails = useCallback(async () => {
     if (!filtersLoaded) return;
@@ -64,6 +83,8 @@ export default function DashboardPage() {
     if (category) params.set("category", category);
     if (priority) params.set("priority", priority);
     if (status) params.set("status", status);
+    if (scope !== "all") params.set("scope", scope);
+    if (company) params.set("company", company);
 
     try {
       const res = await fetch(`/api/mails?${params}`);
@@ -79,7 +100,7 @@ export default function DashboardPage() {
     } finally {
       setLoading(false);
     }
-  }, [page, debouncedQuery, category, priority, status, router, filtersLoaded]);
+  }, [page, debouncedQuery, category, priority, status, scope, company, router, filtersLoaded]);
 
   useEffect(() => {
     fetchMails();
@@ -110,12 +131,17 @@ export default function DashboardPage() {
           category={category}
           priority={priority}
           status={status}
+          scope={scope}
+          company={company}
+          companies={companies}
           total={loading ? null : total}
           onQueryChange={setQuery}
           onCategoryChange={setCategory}
           onPriorityChange={setPriority}
           onStatusChange={setStatus}
-          onClear={() => { setQuery(""); setCategory(""); setPriority(""); setStatus(""); }}
+          onScopeChange={setScope}
+          onCompanyChange={setCompany}
+          onClear={() => { setQuery(""); setCategory(""); setPriority(""); setStatus(""); setScope("all"); setCompany(""); }}
         />
 
         {loading ? (

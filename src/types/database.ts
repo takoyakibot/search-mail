@@ -72,6 +72,8 @@ export type Database = {
           tags: string[] | null;
           ai_raw_response: Record<string, unknown> | null;
           created_at: string;
+          shared_urls: string[] | null;
+          company_name: string | null;
         };
         Insert: {
           id?: string;
@@ -91,6 +93,8 @@ export type Database = {
           tags?: string[] | null;
           ai_raw_response?: Record<string, unknown> | null;
           created_at?: string;
+          shared_urls?: string[] | null;
+          company_name?: string | null;
         };
         Update: {
           id?: string;
@@ -109,6 +113,31 @@ export type Database = {
           status?: string;
           tags?: string[] | null;
           ai_raw_response?: Record<string, unknown> | null;
+          created_at?: string;
+          shared_urls?: string[] | null;
+          company_name?: string | null;
+        };
+      };
+      sender_companies: {
+        Row: {
+          id: string;
+          tenant_id: string;
+          domain: string;
+          company_name: string;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          tenant_id: string;
+          domain: string;
+          company_name: string;
+          created_at?: string;
+        };
+        Update: {
+          id?: string;
+          tenant_id?: string;
+          domain?: string;
+          company_name?: string;
           created_at?: string;
         };
       };

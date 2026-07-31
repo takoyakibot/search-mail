@@ -15,6 +15,8 @@ type TenantInfo = {
   excludeSenders: string[];
 };
 
+type Company = { id: string; domain: string; company_name: string };
+
 export default function SettingsPage() {
   const router = useRouter();
   const [info, setInfo] = useState<TenantInfo | null>(null);
@@ -23,6 +25,12 @@ export default function SettingsPage() {
   const [excludeSenders, setExcludeSenders] = useState("");
   const [saving, setSaving] = useState(false);
   const [saveMessage, setSaveMessage] = useState("");
+  const [companies, setCompanies] = useState<Company[]>([]);
+  const [newDomain, setNewDomain] = useState("");
+  const [newCompanyName, setNewCompanyName] = useState("");
+  const [companyError, setCompanyError] = useState("");
+  const [reclassifying, setReclassifying] = useState(false);
+  const [reclassifyProgress, setReclassifyProgress] = useState("");
 
   useEffect(() => {
     fetch("/api/settings/tenant")
@@ -42,6 +50,11 @@ export default function SettingsPage() {
       })
       .catch(console.error)
       .finally(() => setLoading(false));
+
+    fetch("/api/settings/companies")
+      .then((res) => (res.ok ? res.json() : { companies: [] }))
+      .then((data) => setCompanies(data.companies || []))
+      .catch(console.error);
   }, [router]);
 
   const handleSaveFilters = async () => {
@@ -70,6 +83,68 @@ export default function SettingsPage() {
       setSaveMessage("保存に失敗しました");
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleAddCompany = async () => {
+    setCompanyError("");
+    const res = await fetch("/api/settings/companies", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ domain: newDomain, companyName: newCompanyName }),
+    });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      setCompanyError(data.error || "追加に失敗しました");
+      return;
+    }
+    const { company } = await res.json();
+    setCompanies((prev) => [
+      ...prev.filter((c) => c.id !== company.id),
+      company,
+    ].sort((a, b) => a.company_name.localeCompare(b.company_name, "ja")));
+    setNewDomain("");
+    setNewCompanyName("");
+  };
+
+  const handleDeleteCompany = async (id: string) => {
+    setCompanyError("");
+    const res = await fetch(`/api/settings/companies?id=${id}`, { method: "DELETE" });
+    if (res.ok) {
+      setCompanies((prev) => prev.filter((c) => c.id !== id));
+    } else {
+      setCompanyError("削除に失敗しました");
+    }
+  };
+
+  const handleReclassify = async () => {
+    if (!confirm("既存メール全件に分類ルール・会社名マッピングを再適用します。よろしいですか？")) return;
+    setReclassifying(true);
+    setReclassifyProgress("");
+    let offset = 0;
+    let done = 0;
+    try {
+      while (true) {
+        const res = await fetch("/api/mails/reclassify", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ offset }),
+        });
+        if (!res.ok) {
+          setReclassifyProgress("再適用に失敗しました");
+          return;
+        }
+        const data = await res.json();
+        done += data.processed;
+        setReclassifyProgress(`${done} / ${data.total} 件処理済み`);
+        if (!data.hasMore) break;
+        offset = data.nextOffset;
+      }
+      setReclassifyProgress(`完了（${done}件）`);
+    } catch {
+      setReclassifyProgress("再適用に失敗しました");
+    } finally {
+      setReclassifying(false);
     }
   };
 
@@ -149,6 +224,78 @@ export default function SettingsPage() {
                   <span className={`text-sm ${saveMessage.includes("失敗") ? "text-red-600" : "text-green-600"}`}>
                     {saveMessage}
                   </span>
+                )}
+              </div>
+            </div>
+
+            {/* 会社名マッピング */}
+            <div className="rounded-lg border border-gray-200 bg-white p-6 space-y-4">
+              <h3 className="font-semibold text-gray-900">会社名マッピング</h3>
+              <p className="text-xs text-gray-500">
+                送信者ドメインに対応する会社名を登録すると、取り込み時に自動でメールに会社名が付きます
+              </p>
+
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={newDomain}
+                  onChange={(e) => setNewDomain(e.target.value)}
+                  placeholder="example.co.jp"
+                  className="w-1/2 rounded-md border border-gray-300 px-3 py-2 text-sm"
+                />
+                <input
+                  type="text"
+                  value={newCompanyName}
+                  onChange={(e) => setNewCompanyName(e.target.value)}
+                  placeholder="株式会社Example"
+                  className="w-1/2 rounded-md border border-gray-300 px-3 py-2 text-sm"
+                />
+                <button
+                  onClick={handleAddCompany}
+                  disabled={!newDomain.trim() || !newCompanyName.trim()}
+                  className="shrink-0 rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+                >
+                  追加
+                </button>
+              </div>
+              {companyError && <p className="text-sm text-red-600">{companyError}</p>}
+
+              {companies.length > 0 && (
+                <ul className="divide-y divide-gray-100 border border-gray-100 rounded-md">
+                  {companies.map((c) => (
+                    <li key={c.id} className="flex items-center justify-between px-3 py-2 text-sm">
+                      <span>
+                        <span className="font-medium text-gray-900">{c.company_name}</span>
+                        <span className="ml-2 text-gray-500">{c.domain}</span>
+                      </span>
+                      <button
+                        onClick={() => handleDeleteCompany(c.id)}
+                        className="text-xs text-red-600 hover:underline"
+                      >
+                        削除
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+
+            {/* ルール再適用 */}
+            <div className="rounded-lg border border-gray-200 bg-white p-6 space-y-3">
+              <h3 className="font-semibold text-gray-900">分類ルールの再適用</h3>
+              <p className="text-xs text-gray-500">
+                カテゴリ・タグ・共有リンク・会社名を最新のルールで再計算します（処理状況は変更されません）
+              </p>
+              <div className="flex items-center gap-3">
+                <button
+                  onClick={handleReclassify}
+                  disabled={reclassifying}
+                  className="rounded-md border border-gray-300 px-4 py-2 text-sm text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+                >
+                  {reclassifying ? "再適用中..." : "全メールに再適用"}
+                </button>
+                {reclassifyProgress && (
+                  <span className="text-sm text-gray-600">{reclassifyProgress}</span>
                 )}
               </div>
             </div>
