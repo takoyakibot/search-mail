@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase/server";
 import { createSupabaseServer } from "@/lib/supabase/auth-server";
-import { parseEml, classifyAndSave } from "@/lib/import/parse-email";
+import { parseEml, classifyAndSave, loadImportContext } from "@/lib/import/parse-email";
 import { getValidAccessToken } from "@/lib/oauth-tokens";
 
 const BATCH_SIZE = 20;
@@ -86,12 +86,13 @@ export async function POST(request: NextRequest) {
     let filtered = 0;
     let failed = 0;
 
+    const importContext = await loadImportContext(profile.tenant_id, supabaseAdmin);
     // 解析・保存を並列実行
     const saveResults = await Promise.allSettled(
       rawEmails.map(async (result) => {
         if (result.status === "rejected") throw result.reason;
         const emailData = await parseEml(result.value);
-        return classifyAndSave(emailData, profile.tenant_id, supabaseAdmin);
+        return classifyAndSave(emailData, profile.tenant_id, supabaseAdmin, importContext);
       })
     );
 

@@ -80,6 +80,7 @@ export async function POST(request: NextRequest) {
   }
 
   let processed = 0;
+  let failed = 0;
 
   const reclassifyOne = async (mail: {
     id: string;
@@ -139,7 +140,10 @@ export async function POST(request: NextRequest) {
     const chunk = targets.slice(i, i + UPDATE_CONCURRENCY);
     const results = await Promise.allSettled(chunk.map(reclassifyOne));
     for (const r of results) {
-      if (r.status === "rejected") console.error("Reclassify failed:", r.reason);
+      if (r.status === "rejected") {
+        failed++;
+        console.error("Reclassify failed:", r.reason);
+      }
     }
   }
 
@@ -148,6 +152,7 @@ export async function POST(request: NextRequest) {
 
   return NextResponse.json({
     processed,
+    failed,
     total,
     nextOffset,
     hasMore: nextOffset < total,

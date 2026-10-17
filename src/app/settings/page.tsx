@@ -123,6 +123,7 @@ export default function SettingsPage() {
     setReclassifyProgress("");
     let offset = 0;
     let done = 0;
+    let failed = 0;
     try {
       while (true) {
         const res = await fetch("/api/mails/reclassify", {
@@ -136,11 +137,18 @@ export default function SettingsPage() {
         }
         const data = await res.json();
         done += data.processed;
-        setReclassifyProgress(`${done} / ${data.total} 件処理済み`);
+        failed += data.failed ?? 0;
+        setReclassifyProgress(
+          `${done} / ${data.total} 件処理済み${failed > 0 ? `（失敗 ${failed}件）` : ""}`
+        );
         if (!data.hasMore) break;
         offset = data.nextOffset;
       }
-      setReclassifyProgress(`完了（${done}件）`);
+      setReclassifyProgress(
+        failed > 0
+          ? `完了（${done}件）・失敗 ${failed}件。時間をおいて再実行してください`
+          : `完了（${done}件）`
+      );
     } catch {
       setReclassifyProgress("再適用に失敗しました");
     } finally {
