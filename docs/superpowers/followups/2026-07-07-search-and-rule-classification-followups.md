@@ -14,8 +14,8 @@
 
 ## マージ前の運用作業（コードではなく手順）
 
-- [ ] **マイグレーション 00005 の適用**: Supabase ダッシュボードの SQL Editor または CLI で `supabase/migrations/00005_search_and_classification.sql` を適用（00004 が未適用ならそれも先に）。※将来、大規模データ到達後に同型のインデックスを追加する場合は `CREATE INDEX CONCURRENTLY`（トランザクション外）を使うこと
-- [ ] **search_mails RPC のスモーク確認**: include/exclude/scope/NULLカラムの組み合わせを SQL Editor で数パターン実行（動的SQLのため自動テスト対象外）
+- [x] **マイグレーション 00005 の適用**: 2026-12 に 00003・00005・00006 を1トランザクションで適用済み（00003 も未適用だった。00004 は元々存在しない）。※将来、大規模データ到達後に同型のインデックスを追加する場合は `CREATE INDEX CONCURRENTLY`（トランザクション外）を使うこと
+- [x] **search_mails RPC のスモーク確認**（件名 include 47件 + exclude 7,181件 = 全7,228件で一致）: include/exclude/scope/NULLカラムの組み合わせを SQL Editor で数パターン実行（動的SQLのため自動テスト対象外）
 - [ ] 適用後、設定画面の「全メールに再適用」を1回実行して既存メールに新ルールを反映
 
 ## フォローアップ（優先度順）
