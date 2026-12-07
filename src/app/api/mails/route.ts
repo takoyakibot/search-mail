@@ -7,8 +7,11 @@ const VALID_SCOPES = ["all", "subject", "subject_body", "sender"] as const;
 type Scope = (typeof VALID_SCOPES)[number];
 
 export async function GET(request: NextRequest) {
+  // 検索の遅さ調査用: 各段階の所要時間を Vercel のログと Server-Timing ヘッダーに出す（検索語は出さない）
+  const t0 = performance.now();
   const supabase = await createSupabaseServer();
   const { data: { user } } = await supabase.auth.getUser();
+  const tAuth = performance.now();
 
   if (!user) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -19,6 +22,7 @@ export async function GET(request: NextRequest) {
     .select("tenant_id")
     .eq("id", user.id)
     .single();
+  const tProfile = performance.now();
 
   if (!profile?.tenant_id) {
     return NextResponse.json({ error: "Tenant not found" }, { status: 404 });
@@ -56,6 +60,8 @@ export async function GET(request: NextRequest) {
     p_offset: (page - 1) * limit,
   });
 
+  const tRpc = performance.now();
+
   if (error) {
     console.error("Failed to fetch mails:", error);
     return NextResponse.json({ error: "Failed to fetch mails" }, { status: 500 });
@@ -67,5 +73,23 @@ export async function GET(request: NextRequest) {
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   const mails = rows.map(({ total_count, ...mail }: Record<string, unknown>) => mail);
 
-  return NextResponse.json({ mails, total, page, limit });
+  const ms = (a: number, b: number) => Math.round(b - a);
+  const timing = {
+    auth: ms(t0, tAuth),
+    profile: ms(tAuth, tProfile),
+    rpc: ms(tProfile, tRpc),
+    total: ms(t0, performance.now()),
+  };
+  console.log(
+    `[mails-timing] ${JSON.stringify({ ...timing, scope, include: include.length, exclude: exclude.length, rows: mails.length })}`
+  );
+
+  return NextResponse.json(
+    { mails, total, page, limit },
+    {
+      headers: {
+        "Server-Timing": Object.entries(timing).map(([k, v]) => `${k};dur=${v}`).join(", "),
+      },
+    }
+  );
 }
