@@ -7,8 +7,12 @@ import { MailFilters } from "@/components/mail-filters";
 import { MailList } from "@/components/mail-list";
 import { Pagination } from "@/components/pagination";
 import type { Database } from "@/types/database";
+import { parseSearchQuery } from "@/lib/search/parse-query";
 
 type Mail = Database["public"]["Tables"]["mails"]["Row"];
+
+// 検索語の組（含む語・除外語）。スペースや単独の - だけの違いは同じ検索とみなす
+const searchKey = (q: string) => JSON.stringify(parseSearchQuery(q));
 
 export default function DashboardPage() {
   const router = useRouter();
@@ -65,7 +69,10 @@ export default function DashboardPage() {
   }, [filtersLoaded, query, category, priority, status, scope, company]);
 
   useEffect(() => {
-    const timer = setTimeout(() => setDebouncedQuery(query), 300);
+    const timer = setTimeout(
+      () => setDebouncedQuery((prev) => (searchKey(prev) === searchKey(query) ? prev : query)),
+      300
+    );
     return () => clearTimeout(timer);
   }, [query]);
 
@@ -116,7 +123,7 @@ export default function DashboardPage() {
   }, [fetchMails]);
 
   // 入力直後（検索開始待ち）も、表示中の結果は古い
-  const stale = loading || query !== debouncedQuery;
+  const stale = loading || searchKey(query) !== searchKey(debouncedQuery);
 
   const handleStatusChange = async (id: string, newStatus: string) => {
     try {
