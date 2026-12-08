@@ -1,12 +1,11 @@
 import { simpleParser, type ParsedMail } from "mailparser";
 import crypto from "crypto";
 import { classifyMail } from "@/lib/classify-mail";
-import { getAppUrl } from "@/lib/app-url";
 import { extractTextFromFile } from "@/lib/attachments/extract-text";
 import { isNewsletter, isExcludedSender } from "@/lib/import/newsletter-filter";
 import { classifySkillsheetByRule } from "@/lib/attachments/classify-skillsheet-rule";
 import { extractSharedUrls } from "@/lib/import/extract-shared-urls";
-import { lookupCompanyName } from "@/lib/import/company-match";
+import { lookupCompanyName, type CompanyMapping } from "@/lib/import/company-match";
 import type { SkillsheetResult } from "@/lib/attachments/classify-skillsheet";
 
 export type ParsedEmailData = {
@@ -62,38 +61,64 @@ export async function parseEml(raw: Buffer | string): Promise<ParsedEmailData> {
   };
 }
 
+export type ImportContext = {
+  skipNewsletters: boolean;
+  excludeSenders: string[];
+  companyMappings: CompanyMapping[];
+};
+
+// テナント設定と会社名マッピングを取り込みバッチごとに1回だけ取得する
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
+export async function loadImportContext(tenantId: string, supabaseAdmin: any): Promise<ImportContext> {
+  const [{ data: tenantSettings }, { data: companyMappings }] = await Promise.all([
+    supabaseAdmin
+      .from("tenants")
+      .select("skip_newsletters, exclude_senders")
+      .eq("id", tenantId)
+      .single(),
+    supabaseAdmin
+      .from("sender_companies")
+      .select("domain, company_name")
+      .eq("tenant_id", tenantId),
+  ]);
+
+  return {
+    skipNewsletters: !!tenantSettings?.skip_newsletters,
+    excludeSenders: tenantSettings?.exclude_senders || [],
+    companyMappings: companyMappings || [],
+  };
+}
+
 export async function classifyAndSave(
   email: ParsedEmailData,
   tenantId: string,
-  supabaseAdmin: any
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  supabaseAdmin: any,
+  context?: ImportContext
 ) {
-  // メルマガ・除外送信者フィルター
-  const { data: tenantSettings } = await supabaseAdmin
-    .from("tenants")
-    .select("skip_newsletters, exclude_senders")
-    .eq("id", tenantId)
-    .single();
+  const ctx = context ?? (await loadImportContext(tenantId, supabaseAdmin));
 
-  if (tenantSettings?.skip_newsletters) {
+  // メルマガ・除外送信者フィルター
+  if (ctx.skipNewsletters) {
     if (isNewsletter({ sender: email.sender, subject: email.subject, headers: email.rawHeaders })) {
       return { skipped: true, mailId: null, reason: "newsletter" };
     }
   }
 
-  if (tenantSettings?.exclude_senders?.length > 0) {
-    if (isExcludedSender(email.sender, tenantSettings.exclude_senders)) {
+  if (ctx.excludeSenders.length > 0) {
+    if (isExcludedSender(email.sender, ctx.excludeSenders)) {
       return { skipped: true, mailId: null, reason: "excluded_sender" };
     }
   }
 
-  // 重複チェック
+  // 重複チェック（同一の一斉配信を複数テナントが受信し得るためテナント単位で判定）
   if (email.messageId) {
     const { data: existing } = await supabaseAdmin
       .from("mails")
       .select("id")
+      .eq("tenant_id", tenantId)
       .eq("message_id", email.messageId)
-      .single();
+      .maybeSingle();
 
     if (existing) return { skipped: true, mailId: existing.id };
   }
@@ -159,11 +184,7 @@ export async function classifyAndSave(
   // 外部共有URL・会社名・追加タグ
   const sharedUrls = extractSharedUrls(email.bodyText);
 
-  const { data: companyMappings } = await supabaseAdmin
-    .from("sender_companies")
-    .select("domain, company_name")
-    .eq("tenant_id", tenantId);
-  const companyName = lookupCompanyName(email.sender, companyMappings || []);
+  const companyName = lookupCompanyName(email.sender, ctx.companyMappings);
 
   const tags = [...classification.tags];
   if (sharedUrls.length > 0 && !tags.includes("外部共有リンク")) tags.push("外部共有リンク");
@@ -196,7 +217,7 @@ export async function classifyAndSave(
         company_name: companyName,
         ai_raw_response: classification as unknown as Record<string, unknown>,
       },
-      { onConflict: "message_id", ignoreDuplicates: true }
+      { onConflict: "tenant_id,message_id", ignoreDuplicates: true }
     )
     .select("id")
     .single();
@@ -206,8 +227,9 @@ export async function classifyAndSave(
     const { data: existing } = await supabaseAdmin
       .from("mails")
       .select("id")
+      .eq("tenant_id", tenantId)
       .eq("message_id", email.messageId)
-      .single();
+      .maybeSingle();
 
     if (existing) return { skipped: true, mailId: existing.id };
     if (error) throw new Error(`Failed to save mail: ${error?.message}`);

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase/server";
 import { createSupabaseServer } from "@/lib/supabase/auth-server";
-import { parseEml, classifyAndSave } from "@/lib/import/parse-email";
+import { parseEml, classifyAndSave, loadImportContext } from "@/lib/import/parse-email";
 
 export async function POST(request: NextRequest) {
   const supabase = await createSupabaseServer();
@@ -31,10 +31,11 @@ export async function POST(request: NextRequest) {
 
     const results = { imported: 0, skipped: 0, failed: 0 };
 
+    const importContext = await loadImportContext(profile.tenant_id, supabaseAdmin);
     for (const raw of rawEmails) {
       try {
         const email = await parseEml(raw);
-        const result = await classifyAndSave(email, profile.tenant_id, supabaseAdmin);
+        const result = await classifyAndSave(email, profile.tenant_id, supabaseAdmin, importContext);
         if (result.skipped) {
           results.skipped++;
         } else {

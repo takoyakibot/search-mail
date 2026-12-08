@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase/server";
-import { classifyMail } from "@/lib/classify-mail";
-import { getAppUrl } from "@/lib/app-url";
+import { classifyAndSave, type ParsedEmailData } from "@/lib/import/parse-email";
 
 function stripHtml(html: string): string {
   return html
@@ -31,8 +30,8 @@ export async function POST(request: NextRequest) {
     const subject = (formData.get("subject") as string) || "";
     const text = (formData.get("text") as string) || "";
     const html = (formData.get("html") as string) || "";
-    const messageId =
-      (formData.get("headers") as string)?.match(/Message-ID:\s*<?([^>\s]+)>?/i)?.[1] || null;
+    const headers = (formData.get("headers") as string) || "";
+    const messageId = headers.match(/Message-ID:\s*<?([^>\s]+)>?/i)?.[1] || null;
 
     // メール本文の抽出（テキスト優先、なければHTMLからテキスト変換）
     const bodyText = text || stripHtml(html);
@@ -58,106 +57,38 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Tenant not found" }, { status: 404 });
     }
 
-    // 重複チェック
-    if (messageId) {
-      const { data: existing } = await supabaseAdmin
-        .from("mails")
-        .select("id")
-        .eq("message_id", messageId)
-        .single();
-
-      if (existing) {
-        return NextResponse.json({ message: "Duplicate mail, skipped" }, { status: 200 });
-      }
-    }
-
-    // Claude API で分類
-    const classification = await classifyMail(subject, bodyText, from);
-
-    // Supabase に保存
-    const { error: insertError } = await supabaseAdmin.from("mails").insert({
-      tenant_id: tenant.id,
-      message_id: messageId,
-      subject,
-      sender: from,
-      sender_name: extractSenderName(from),
-      received_at: new Date().toISOString(),
-      body_text: bodyText,
-      body_summary: classification.summary,
-      category: classification.category,
-      priority: classification.priority,
-      related_people: classification.related_people,
-      action_required: classification.action_required,
-      tags: classification.tags,
-      ai_raw_response: classification as unknown as Record<string, unknown>,
-    });
-
-    if (insertError) {
-      console.error("Failed to insert mail:", insertError);
-      return NextResponse.json({ error: "Failed to save mail" }, { status: 500 });
-    }
-
-    // 保存したメールのIDを取得
-    const { data: savedMail } = await supabaseAdmin
-      .from("mails")
-      .select("id")
-      .eq("message_id", messageId)
-      .single();
-
-    // 添付ファイルの保存 + 非同期解析キック
+    // 取り込み経路（Gmail/Outlook/.eml）と同じ共通処理で分類・スキルシート判別・社名付与・保存を行う
     const attachmentCount = parseInt((formData.get("attachments") as string) || "0", 10);
-    const attachmentIds: string[] = [];
-
+    const attachments: ParsedEmailData["attachments"] = [];
     for (let i = 1; i <= attachmentCount; i++) {
       const file = formData.get(`attachment${i}`) as File | null;
       if (!file) continue;
-
-      const buffer = Buffer.from(await file.arrayBuffer());
-      const storagePath = `${tenant.id}/${Date.now()}_${file.name}`;
-
-      await supabaseAdmin.storage
-        .from("attachments")
-        .upload(storagePath, buffer, { contentType: file.type });
-
-      if (savedMail) {
-        const fileExt = file.name.split(".").pop()?.toLowerCase();
-        const fileType =
-          fileExt === "xlsx" || fileExt === "xls"
-            ? "excel"
-            : fileExt === "pdf"
-              ? "pdf"
-              : fileExt === "docx" || fileExt === "doc"
-                ? "word"
-                : "other";
-
-        const { data: inserted } = await supabaseAdmin
-          .from("attachments")
-          .insert({
-            mail_id: savedMail.id,
-            tenant_id: tenant.id,
-            file_name: file.name,
-            file_type: fileType,
-            storage_path: storagePath,
-            status: "pending",
-          })
-          .select("id")
-          .single();
-
-        if (inserted) attachmentIds.push(inserted.id);
-      }
+      attachments.push({
+        fileName: file.name,
+        contentType: file.type || "application/octet-stream",
+        content: Buffer.from(await file.arrayBuffer()),
+      });
     }
 
-    // 添付ファイル解析を非同期でキック（レスポンスをブロックしない）
-    const appUrl = getAppUrl();
-    for (const attId of attachmentIds) {
-      fetch(`${appUrl}/api/attachments/process`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${process.env.SUPABASE_SERVICE_ROLE_KEY}`,
-        },
-        body: JSON.stringify({ attachmentId: attId }),
-      }).catch((err) => console.error("Failed to kick attachment processing:", err));
+    const dateHeader = headers.match(/^Date:\s*(.+)$/im)?.[1];
+    const parsedDate = dateHeader ? new Date(dateHeader) : null;
+
+    const email: ParsedEmailData = {
+      messageId,
+      subject: subject || "(件名なし)",
+      sender: from,
+      senderName: extractSenderName(from),
+      receivedAt: parsedDate && !isNaN(parsedDate.getTime())
+        ? parsedDate.toISOString()
+        : new Date().toISOString(),
+      bodyText,
+      rawHeaders: headers,
+      attachments,
+    };
+
+    const result = await classifyAndSave(email, tenant.id, supabaseAdmin);
+    if (result.skipped) {
+      return NextResponse.json({ message: "Mail skipped", reason: result.reason ?? "duplicate" }, { status: 200 });
     }
 
     return NextResponse.json({ message: "Mail received and classified" }, { status: 200 });

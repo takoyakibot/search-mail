@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase/server";
 import { createSupabaseServer } from "@/lib/supabase/auth-server";
-import { classifyAndSave, type ParsedEmailData } from "@/lib/import/parse-email";
+import { classifyAndSave, loadImportContext, type ParsedEmailData } from "@/lib/import/parse-email";
 import { getValidAccessToken } from "@/lib/oauth-tokens";
 
 const BATCH_SIZE = 20;
@@ -102,6 +102,8 @@ export async function POST(request: NextRequest) {
     let filtered = 0;
     let failed = 0;
 
+    const importContext = await loadImportContext(profile.tenant_id, supabaseAdmin);
+
     // メール解析・保存を並列実行
     const saveResults = await Promise.allSettled(
       messages.map(async (msg) => {
@@ -132,7 +134,7 @@ export async function POST(request: NextRequest) {
           attachments,
         };
 
-        return classifyAndSave(emailData, profile.tenant_id, supabaseAdmin);
+        return classifyAndSave(emailData, profile.tenant_id, supabaseAdmin, importContext);
       })
     );
 
