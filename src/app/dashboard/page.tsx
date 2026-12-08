@@ -115,6 +115,9 @@ export default function DashboardPage() {
     fetchMails();
   }, [fetchMails]);
 
+  // 入力直後（検索開始待ち）も、表示中の結果は古い
+  const stale = loading || query !== debouncedQuery;
+
   const handleStatusChange = async (id: string, newStatus: string) => {
     try {
       await fetch(`/api/mails/${id}`, {
@@ -143,7 +146,7 @@ export default function DashboardPage() {
           scope={scope}
           company={company}
           companies={companies}
-          total={loading ? null : total}
+          total={stale ? null : total}
           onQueryChange={setQuery}
           onCategoryChange={setCategory}
           onPriorityChange={setPriority}
@@ -156,10 +159,18 @@ export default function DashboardPage() {
         {loading && mails.length === 0 ? (
           <div className="py-12 text-center text-gray-500">読み込み中...</div>
         ) : (
-          // 検索中も前の結果を出したままにし、薄く表示して更新中であることを示す
-          <div className={loading ? "opacity-60 transition-opacity" : undefined} aria-busy={loading}>
+          // 検索中も前の結果は残すが、半透明の幕とスピナーで古い結果だとわかるようにする
+          <div className="relative" aria-busy={stale}>
             <MailList mails={mails} onStatusChange={handleStatusChange} />
             <Pagination page={page} total={total} limit={limit} onPageChange={setPage} />
+            {stale && (
+              <div className="absolute inset-0 z-10 rounded-lg bg-white/70 backdrop-blur-[1px]">
+                <div className="sticky top-1/3 flex items-center justify-center gap-3 py-12 text-gray-600">
+                  <span className="h-6 w-6 animate-spin rounded-full border-2 border-gray-300 border-t-blue-600" />
+                  <span className="text-sm font-medium">検索中…</span>
+                </div>
+              </div>
+            )}
           </div>
         )}
       </main>
