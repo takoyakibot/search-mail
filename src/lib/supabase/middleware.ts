@@ -25,9 +25,9 @@ export async function updateSession(request: NextRequest) {
     }
   );
 
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  // getClaims は JWT を手元で検証する（非対称鍵のため Auth サーバーへの往復が不要）
+  const { data: claimsData } = await supabase.auth.getClaims();
+  const user = claimsData?.claims;
 
   // 認証不要なパス
   const publicPaths = ["/", "/login", "/register", "/api/mail/receive", "/api/auth/register", "/auth/callback"];

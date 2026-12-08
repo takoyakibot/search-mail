@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Header } from "@/components/header";
 import { MailFilters } from "@/components/mail-filters";
@@ -26,10 +26,13 @@ export default function DashboardPage() {
   const [company, setCompany] = useState("");
   const [companies, setCompanies] = useState<string[]>([]);
   const [filtersLoaded, setFiltersLoaded] = useState(false);
+  const [debouncedQuery, setDebouncedQuery] = useState("");
 
-  // localStorage から復元
+  // localStorage から復元（検索語は待たずに確定させ、初回に空条件で検索しないようにする）
   useEffect(() => {
-    setQuery(localStorage.getItem("mail_q") || "");
+    const savedQuery = localStorage.getItem("mail_q") || "";
+    setQuery(savedQuery);
+    setDebouncedQuery(savedQuery);
     setCategory(localStorage.getItem("mail_cat") || "");
     setPriority(localStorage.getItem("mail_pri") || "");
     setStatus(localStorage.getItem("mail_st") || "");
@@ -61,7 +64,6 @@ export default function DashboardPage() {
     localStorage.setItem("mail_co", company);
   }, [filtersLoaded, query, category, priority, status, scope, company]);
 
-  const [debouncedQuery, setDebouncedQuery] = useState("");
   useEffect(() => {
     const timer = setTimeout(() => setDebouncedQuery(query), 300);
     return () => clearTimeout(timer);
@@ -72,8 +74,14 @@ export default function DashboardPage() {
     setPage(1);
   }, [debouncedQuery, category, priority, status, scope, company, filtersLoaded]);
 
+  // 条件を変えたら前の検索は打ち切る（古い結果が後から届いて上書きしないように）
+  const inFlight = useRef<AbortController | null>(null);
+
   const fetchMails = useCallback(async () => {
     if (!filtersLoaded) return;
+    inFlight.current?.abort();
+    const controller = new AbortController();
+    inFlight.current = controller;
     setLoading(true);
     const params = new URLSearchParams({
       page: String(page),
@@ -87,7 +95,7 @@ export default function DashboardPage() {
     if (company) params.set("company", company);
 
     try {
-      const res = await fetch(`/api/mails?${params}`);
+      const res = await fetch(`/api/mails?${params}`, { signal: controller.signal });
       if (res.status === 401) {
         router.push("/login");
         return;
@@ -96,9 +104,10 @@ export default function DashboardPage() {
       setMails(data.mails || []);
       setTotal(data.total || 0);
     } catch (error) {
+      if (controller.signal.aborted) return;
       console.error("Failed to fetch mails:", error);
     } finally {
-      setLoading(false);
+      if (inFlight.current === controller) setLoading(false);
     }
   }, [page, debouncedQuery, category, priority, status, scope, company, router, filtersLoaded]);
 
@@ -144,13 +153,14 @@ export default function DashboardPage() {
           onClear={() => { setQuery(""); setCategory(""); setPriority(""); setStatus(""); setScope("all"); setCompany(""); }}
         />
 
-        {loading ? (
+        {loading && mails.length === 0 ? (
           <div className="py-12 text-center text-gray-500">読み込み中...</div>
         ) : (
-          <>
+          // 検索中も前の結果を出したままにし、薄く表示して更新中であることを示す
+          <div className={loading ? "opacity-60 transition-opacity" : undefined} aria-busy={loading}>
             <MailList mails={mails} onStatusChange={handleStatusChange} />
             <Pagination page={page} total={total} limit={limit} onPageChange={setPage} />
-          </>
+          </div>
         )}
       </main>
     </div>

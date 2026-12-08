@@ -10,17 +10,18 @@ export async function GET(request: NextRequest) {
   // 検索の遅さ調査用: 各段階の所要時間を Vercel のログと Server-Timing ヘッダーに出す（検索語は出さない）
   const t0 = performance.now();
   const supabase = await createSupabaseServer();
-  const { data: { user } } = await supabase.auth.getUser();
+  const { data: claimsData } = await supabase.auth.getClaims();
+  const userId = claimsData?.claims.sub;
   const tAuth = performance.now();
 
-  if (!user) {
+  if (!userId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
   const { data: profile } = await supabaseAdmin
     .from("profiles")
     .select("tenant_id")
-    .eq("id", user.id)
+    .eq("id", userId)
     .single();
   const tProfile = performance.now();
 
@@ -69,9 +70,11 @@ export async function GET(request: NextRequest) {
 
   const rows = data ?? [];
   const total = rows.length > 0 ? Number(rows[0].total_count) : 0;
-  // total_count はウィンドウ関数の値なのでレスポンスからは除外する
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  const mails = rows.map(({ total_count, ...mail }: Record<string, unknown>) => mail);
+  // total_count はウィンドウ関数の値、本文と AI 生データは一覧で使わないので返さない
+  const mails = rows.map(
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    ({ total_count, body_text, ai_raw_response, ...mail }: Record<string, unknown>) => mail
+  );
 
   const ms = (a: number, b: number) => Math.round(b - a);
   const timing = {
